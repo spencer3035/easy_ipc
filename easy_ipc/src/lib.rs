@@ -74,6 +74,20 @@
 //! # Limitations
 //!
 //! This crate cannot handle non-blocking send/receive messages at the moment.
+//!
+//! # Socket reuse
+//!
+//! By default, the `replace_existing_socket` feature is enabled. With it, creating a new
+//! [`prelude::Server`] on a namespace whose socket already exists will delete the stale socket
+//! file and retry binding. This recovers gracefully from sockets left behind by crashed processes,
+//! but it will also disrupt any *live* server bound to the same socket (its listener becomes
+//! orphaned). To preserve the previous behavior of returning
+//! [`error::InitError::SocketAlreadyExists`] instead, disable default features:
+//!
+//! ```toml
+//! [dependencies]
+//! easy_ipc = { version = "0.1", default-features = false }
+//! ```
 
 #![warn(clippy::all)]
 #![warn(clippy::pedantic)]

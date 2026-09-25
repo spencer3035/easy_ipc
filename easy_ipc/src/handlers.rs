@@ -10,7 +10,7 @@ use {
 /// `Ok(true)` if the socket was successfully removed
 /// `Ok(false)` if there wasn't a socket file to remove
 /// `Err(_)` if the cleanup failed for an IO reason.
-fn remove_socket_file<P>(socket: P) -> Result<bool, std::io::Error>
+pub(crate) fn remove_socket_file<P>(socket: P) -> Result<bool, std::io::Error>
 where
     P: AsRef<Path>,
 {

@@ -102,10 +102,60 @@ fn basic_multi_server() {
     let model = BasicModel::model().unwrap();
     clean(&model.options().socket_name);
     let _server = BasicModel::server().unwrap();
+    // A second server on an already-bound socket fails. The `replace_existing_socket` feature
+    // only affects filesystem-path sockets; namespaced sockets (used here on Linux) have no file
+    // to delete, so AddrInUse always indicates a live server.
     assert!(matches!(
         BasicModel::server().unwrap_err(),
         InitError::SocketAlreadyExists,
     ));
+}
+
+/// Verifies that, with the `replace_existing_socket` feature enabled, a new server deletes a
+/// stale filesystem socket file left behind by a crashed process and successfully binds.
+#[cfg(feature = "replace_existing_socket")]
+#[test]
+fn replace_stale_filesystem_socket() {
+    use std::path::PathBuf;
+
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    enum ServerMessage {
+        Pong,
+    }
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    enum ClientMessage {
+        Ping,
+    }
+    struct StaleModel;
+    impl IpcModel for StaleModel {
+        type ServerMsg = ServerMessage;
+        type ClientMsg = ClientMessage;
+        fn model() -> Result<ClientServerModel<Self::ClientMsg, Self::ServerMsg>, InitError> {
+            // Use a multi-component path to force a filesystem socket (bypassing namespaced
+            // sockets) so we can simulate a stale socket file.
+            let dir = std::env::temp_dir();
+            let path: PathBuf = dir.join("easy_ipc_replace_stale_test.sock");
+            // Ensure a clean slate.
+            let _ = std::fs::remove_file(&path);
+            Ok(ClientServerOptions::new(path)
+                .disable_single_server_check()
+                .handlers(|_model| {})
+                .create())
+        }
+    }
+
+    let model = StaleModel::model().unwrap();
+    let socket_path = model.options().socket_name.clone();
+    // Simulate a stale socket file left behind by a crashed process.
+    std::fs::write(&socket_path, b"stale").unwrap();
+    assert!(socket_path.try_exists().unwrap());
+
+    // With the feature enabled, the server should delete the stale file and bind successfully.
+    let _server = StaleModel::server().unwrap();
+
+    // Clean up after the test.
+    drop(_server);
+    let _ = std::fs::remove_file(&socket_path);
 }
 
 #[test]
