@@ -261,33 +261,39 @@ where
         // deleting a stale socket file and retrying, gated behind the `replace_existing_socket`
         // feature (enabled by default). `ListenerOptions::create_sync` consumes `opts`, so a
         // fresh listener options is built for the retry.
-        let listener = opts.create_sync().or_else(|e| {
-            if e.kind() != std::io::ErrorKind::AddrInUse {
-                return Err(e);
-            }
-            #[cfg(feature = "replace_existing_socket")]
-            {
-                if matches!(
-                    crate::handlers::remove_socket_file(&self.options.options_inner.socket_name),
-                    Ok(true)
-                ) {
-                    // `pathbuf_to_interprocess_name` already succeeded once above, so this should
-                    // succeed again; if it doesn't, fall through and surface the original error.
-                    if let Ok(name) = pathbuf_to_interprocess_name(&self.options.options_inner.socket_name)
-                    {
-                        return ListenerOptions::new().name(name).create_sync();
+        let listener = opts
+            .create_sync()
+            .or_else(|e| {
+                if e.kind() != std::io::ErrorKind::AddrInUse {
+                    return Err(e);
+                }
+                #[cfg(feature = "replace_existing_socket")]
+                {
+                    if matches!(
+                        crate::handlers::remove_socket_file(
+                            &self.options.options_inner.socket_name
+                        ),
+                        Ok(true)
+                    ) {
+                        // `pathbuf_to_interprocess_name` already succeeded once above, so this should
+                        // succeed again; if it doesn't, fall through and surface the original error.
+                        if let Ok(name) =
+                            pathbuf_to_interprocess_name(&self.options.options_inner.socket_name)
+                        {
+                            return ListenerOptions::new().name(name).create_sync();
+                        }
                     }
                 }
-            }
-            Err(e)
-        }).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                // Server is already running on the socket or the cleanup of the file failed.
-                InitError::SocketAlreadyExists
-            } else {
-                InitError::FailedConnectingToSocket(e)
-            }
-        })?;
+                Err(e)
+            })
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    // Server is already running on the socket or the cleanup of the file failed.
+                    InitError::SocketAlreadyExists
+                } else {
+                    InitError::FailedConnectingToSocket(e)
+                }
+            })?;
         // Gaurentee that there is only one server running in the current process.
         let server_lock = SERVER_RUNNING.fetch_or(true, std::sync::atomic::Ordering::Relaxed);
         // TODO: This prevents two servers from running, even if they are on different sockets,
