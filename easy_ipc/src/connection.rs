@@ -9,6 +9,8 @@ use {
     },
 };
 
+const MAX_PACKET_SIZE: usize = 16 * 1024 * 1024;
+
 /// Represents a connection that can send and receive messages
 // S[end] and R[eceive]
 #[derive(Debug)]
@@ -43,6 +45,9 @@ where
     /// Send a message to the other end of the connection.
     pub fn send(&mut self, message: T) -> Result<(), ConnectionError> {
         let bytes = bitcode::serialize(&message).map_err(ConnectionError::SerilizationFailed)?;
+        if bytes.len() > MAX_PACKET_SIZE {
+            return Err(ConnectionError::PacketTooLarge);
+        }
         let packet_bytes = self.make_packet(bytes);
         self.connection
             .get_mut()
@@ -55,15 +60,7 @@ where
     pub fn receive(&mut self) -> Result<R, ConnectionError> {
         let header_len = self.header_length();
         let mut header = vec![0; header_len];
-        let nread = self
-            .connection
-            .read(&mut header)
-            .map_err(ConnectionError::ReadFailed)?;
-
-        if nread != self.header_length() {
-            // TODO: This usually gets hit when the server closes and a client tries to read from it. Maybe check for 0 and report a different error?
-            return Err(ConnectionError::UnexepctedEof);
-        }
+        self.read_exact(&mut header)?;
         let data_len = self.parse_header(&header).map_err(|e| match e {
             ParseHeaderError::NotEnoughBytes => ConnectionError::UnexepctedEof,
             ParseHeaderError::PacketTooLarge => ConnectionError::PacketTooLarge,
@@ -71,14 +68,18 @@ where
         })?;
 
         let mut data = vec![0; data_len];
-        let nread = self
-            .connection
-            .read(&mut data)
-            .map_err(ConnectionError::ReadFailed)?;
-        if nread != data_len {
-            return Err(ConnectionError::UnexepctedEof);
-        }
+        self.read_exact(&mut data)?;
         bitcode::deserialize(&data).map_err(ConnectionError::DeserilizationFailed)
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), ConnectionError> {
+        self.connection.read_exact(buf).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                ConnectionError::UnexepctedEof
+            } else {
+                ConnectionError::ReadFailed(e)
+            }
+        })
     }
 
     fn make_packet(&self, data: Vec<u8>) -> Vec<u8> {
@@ -117,7 +118,7 @@ where
                 .unwrap(),
         );
 
-        if (usize::MAX as u64) < len {
+        if (usize::MAX as u64) < len || len > MAX_PACKET_SIZE as u64 {
             return Err(ParseHeaderError::PacketTooLarge);
         }
 

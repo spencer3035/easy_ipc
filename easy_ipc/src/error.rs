@@ -30,8 +30,13 @@ impl Display for ConnectionError {
             ConnectionError::HeaderMismatch => {
                 write!(f, "header didn't match, likely version incompatability")
             }
+            ConnectionError::PacketTooLarge => write!(f, "packet exceeds the maximum size"),
+            ConnectionError::UnexepctedEof => {
+                write!(f, "connection closed before packet completed")
+            }
             ConnectionError::WriteFailed(e) => writeln!(f, "write failed, {e}"),
-            _ => todo!(),
+            ConnectionError::ReadFailed(e) => write!(f, "read failed, {e}"),
+            ConnectionError::InitError(e) => write!(f, "connection initialization failed, {e}"),
         }
     }
 }

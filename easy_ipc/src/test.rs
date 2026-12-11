@@ -210,3 +210,63 @@ fn basic_send_receive() {
         ConnectionError::UnexepctedEof
     ));
 }
+
+#[test]
+fn receives_payload_larger_than_the_buffer() {
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    enum ServerMessage {
+        Received,
+    }
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    enum ClientMessage {
+        Data(String),
+    }
+    struct LargePayloadModel;
+    impl IpcModel for LargePayloadModel {
+        type ServerMsg = ServerMessage;
+        type ClientMsg = ClientMessage;
+
+        fn model() -> Result<ClientServerModel<Self::ClientMsg, Self::ServerMsg>, InitError> {
+            Ok(
+                ClientServerOptions::new(crate::namespace::namespace("large_payload.socket")?)
+                    .disable_single_server_check()
+                    .handlers(|_model| {})
+                    .create(),
+            )
+        }
+    }
+
+    let model = LargePayloadModel::model().unwrap();
+    clean(&model.options().socket_name);
+    let server = LargePayloadModel::server().unwrap();
+    let payload = "x".repeat(64 * 1024);
+
+    let handle = spawn(move || {
+        let mut connection = server.connections().next().unwrap().unwrap();
+        assert_eq!(connection.receive().unwrap(), ClientMessage::Data(payload));
+        connection.send(ServerMessage::Received).unwrap();
+    });
+
+    let mut client = LargePayloadModel::client().unwrap();
+    client
+        .send(ClientMessage::Data("x".repeat(64 * 1024)))
+        .unwrap();
+    assert_eq!(client.receive().unwrap(), ServerMessage::Received);
+    handle.join().unwrap();
+}
+
+#[test]
+fn connection_errors_are_displayable() {
+    let errors = [
+        ConnectionError::HeaderMismatch,
+        ConnectionError::PacketTooLarge,
+        ConnectionError::UnexepctedEof,
+        ConnectionError::WriteFailed(std::io::Error::other("write")),
+        ConnectionError::ReadFailed(std::io::Error::other("read")),
+        ConnectionError::InitError(std::io::Error::other("init")),
+    ];
+
+    for error in errors {
+        assert!(!error.to_string().is_empty());
+    }
+}
